@@ -24,6 +24,16 @@
     <strong class="stat-value">{{ summary.clients.by_status.get('prospect', 0) }}</strong>
     <small>待转化</small>
   </div>
+  <div class="stat-card">
+    <span class="stat-label">残余风险均值</span>
+    <strong class="stat-value">{{ summary.risk.average_residual }}</strong>
+    <small>已签发 {{ summary.risk.batches }} 个批次</small>
+  </div>
+  <div class="stat-card">
+    <span class="stat-label">整改完成率</span>
+    <strong class="stat-value">{{ summary.remediation.completion_pct }}%</strong>
+    <small>逾期 {{ summary.remediation.overdue }} 项</small>
+  </div>
 </div>
 
 <div class="split">
@@ -67,6 +77,26 @@
     </div>
   </section>
 </div>
+
+<section class="card">
+  <div class="card-head">
+    <h3>残余风险趋势</h3>
+    <span class="muted small">最近 {{ trends | length }} 个已签发批次 · 均值 / 25</span>
+  </div>
+  {% if trends %}
+  <div class="dist">
+    {% for item in trends %}
+    <div class="dist-row">
+      <span class="mono">{{ item.code }}</span>
+      <div class="bar"><i style="width: {{ (100 * item.average_residual / 25) if item.average_residual else 0 }}%"></i></div>
+      <span class="mono">{{ item.average_residual }}</span>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <p class="empty">暂无已签发批次。</p>
+  {% endif %}
+</section>
 
 <section class="card">
   <div class="card-head">

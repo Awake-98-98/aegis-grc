@@ -51,6 +51,9 @@ def dashboard_summary(
         {
             "clients": summary["clients"],
             "engagements": summary["engagements"],
+            "risk": summary["risk"],
+            "remediation": summary["remediation"],
+            "trends": DashboardService(db).trends(ctx),
             "upcoming": [engagement_public(row) for row in summary["upcoming"]],
             "recent_events": [audit_public(row) for row in summary["recent_events"]],
         }
