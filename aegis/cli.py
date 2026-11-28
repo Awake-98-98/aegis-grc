@@ -18,6 +18,7 @@ from sqlalchemy import func, select
 from aegis import __app_name__, __version__
 from aegis.config import ConfigError, Settings
 from aegis.db import create_db_engine, create_session_factory, run_migrations, schema_status
+from aegis.db.backup import create_backup, restore_backup
 from aegis.errors import AppError, NotFound
 from aegis.models import (
     Asset,
@@ -32,6 +33,7 @@ from aegis.models import (
     RiskControlLink,
     RiskItem,
     RemediationTask,
+    Report,
     Session as LoginSession,
     SoAEntry,
     Stakeholder,
@@ -52,6 +54,9 @@ from aegis.services.remediation import (
     EvidenceService,
     RemediationService,
 )
+from aegis.services.diagnostics import run_diagnostics
+from aegis.services.export import export_bundle
+from aegis.services.reports import ReportService
 from aegis.services.risks import RiskAssessmentService, RiskService
 from aegis.services.stakeholders import StakeholderService
 from aegis.services.threats import ThreatService
@@ -171,6 +176,30 @@ def _build_parser() -> argparse.ArgumentParser:
     evidence_export.add_argument("--engagement", required=True)
     evidence_export.add_argument("--task", required=True)
     evidence_export.add_argument("--out", required=True, type=Path)
+
+    report = sub.add_parser("report", help="generate a client report")
+    report.add_argument("--engagement", required=True, help="engagement code")
+    report.add_argument(
+        "--assessment", default=None, help="defaults to the latest issued batch"
+    )
+    report.add_argument("--format", default="html", choices=["html", "markdown", "json"])
+    report.add_argument(
+        "--sections", default="", help="comma separated; defaults to every section"
+    )
+    report.add_argument("--title", default="")
+    report.add_argument("--out", type=Path, default=None, help="write the report body here")
+
+    backup = sub.add_parser("backup", help="copy the database and evidence tree")
+    backup.add_argument("--out", required=True, type=Path, help="target .db file or directory")
+
+    restore = sub.add_parser("restore", help="restore a backup into this data directory")
+    restore.add_argument("--from", dest="source", required=True, type=Path)
+    restore.add_argument("--force", action="store_true", help="overwrite existing data")
+
+    export = sub.add_parser("export", help="write all data as JSON plus an evidence folder")
+    export.add_argument("--out", required=True, type=Path)
+
+    sub.add_parser("diagnose", help="check schema, integrity, evidence and reports")
     return parser
 
 
@@ -211,8 +240,11 @@ def _prompt_password(env_name: str = "AEGIS_ADMIN_PASSWORD") -> str:
 
 def cmd_init(settings: Settings) -> int:
     engine = create_db_engine(settings)
-    applied = run_migrations(engine)
-    status = schema_status(engine)
+    try:
+        applied = run_migrations(engine)
+        status = schema_status(engine)
+    finally:
+        engine.dispose()
     print(f"database: {settings.database_url}")
     print(f"schema:   {status['current']}/{status['latest']}")
     if applied:
@@ -344,6 +376,9 @@ def cmd_status(settings: Settings) -> int:
             "evidence_files": int(
                 db.execute(select(func.count(EvidenceFile.id)).select_from(EvidenceFile)).scalar()
                 or 0
+            ),
+            "reports": int(
+                db.execute(select(func.count(Report.id)).select_from(Report)).scalar() or 0
             ),
         }
         status = schema_status(engine)
@@ -1283,6 +1318,106 @@ def cmd_evidence(args, settings: Settings) -> int:
         engine.dispose()
 
 
+def cmd_report(args, settings: Settings) -> int:
+    engine, factory = _open(settings)
+    try:
+        with factory() as db:
+            ctx = _cli_ctx(_operating_user(db))
+            engagement = db.execute(
+                select(Engagement).where(Engagement.code == args.engagement)
+            ).scalar_one_or_none()
+            if engagement is None:
+                print(f"error: engagement not found: {args.engagement}", file=sys.stderr)
+                return 2
+            assessment_id = None
+            if args.assessment:
+                assessment = db.execute(
+                    select(RiskAssessment).where(
+                        RiskAssessment.engagement_id == engagement.id,
+                        RiskAssessment.code == args.assessment,
+                    )
+                ).scalar_one_or_none()
+                if assessment is None:
+                    print(
+                        f"error: assessment not found: {args.assessment}",
+                        file=sys.stderr,
+                    )
+                    return 2
+                assessment_id = assessment.id
+            sections = [item.strip() for item in args.sections.split(",") if item.strip()]
+            row = ReportService(db).generate(
+                ctx,
+                engagement.id,
+                assessment_id=assessment_id,
+                title=args.title,
+                format=args.format,
+                sections=sections or None,
+                ip="cli",
+                user_agent="aegis-cli",
+            )
+            if args.out:
+                args.out.write_text(row.content, encoding="utf-8")
+            print(
+                f"generated {row.code} {row.format} "
+                f"sha256={row.content_sha256[:12]} bytes={len(row.content.encode('utf-8'))}"
+            )
+            if args.out:
+                print(f"written to {args.out}")
+            return 0
+    finally:
+        engine.dispose()
+
+
+def cmd_backup(args, settings: Settings) -> int:
+    result = create_backup(settings, args.out)
+    print(f"database: {result['database']}")
+    print(f"evidence: {result['evidence']} ({result['evidence_files']} files)")
+    print(f"tables:   {len(result['tables'])}")
+    return 0
+
+
+def cmd_restore(args, settings: Settings) -> int:
+    result = restore_backup(settings, args.source, force=args.force)
+    engine = create_db_engine(settings)
+    applied = run_migrations(engine)
+    status = schema_status(engine)
+    engine.dispose()
+    print(f"restored database: {result['database']}")
+    print(f"restored evidence: {result['evidence']}")
+    print(f"schema:            {status['current']}/{status['latest']}")
+    if applied:
+        for migration in applied:
+            print(f"applied:           v{migration.version} {migration.name}")
+    return 0
+
+
+def cmd_export(args, settings: Settings) -> int:
+    engine, factory = _open(settings)
+    try:
+        with factory() as db:
+            result = export_bundle(settings, db, args.out)
+    finally:
+        engine.dispose()
+    print(f"written:  {result['path']}")
+    print(f"evidence: {result['evidence']} ({result['evidence_files']} files)")
+    print(f"tables:   {len(result['tables'])}")
+    return 0
+
+
+def cmd_diagnose(args, settings: Settings) -> int:
+    engine = create_db_engine(settings)
+    factory = create_session_factory(engine)
+    try:
+        with factory() as db:
+            result = run_diagnostics(settings, db)
+    finally:
+        engine.dispose()
+    for check in result["checks"]:
+        print(f"{check['status']:<5}{check['name']:<14}{check['detail']}")
+    print("healthy" if result["healthy"] else "issues found")
+    return 0 if result["healthy"] else 1
+
+
 def _task_by_code(db, engagement_id: str, code: str) -> RemediationTask | None:
     return db.execute(
         select(RemediationTask).where(
@@ -1325,6 +1460,11 @@ COMMANDS = {
     "soa": cmd_soa,
     "remediation": cmd_remediation,
     "evidence": cmd_evidence,
+    "report": cmd_report,
+    "backup": cmd_backup,
+    "restore": cmd_restore,
+    "export": cmd_export,
+    "diagnose": cmd_diagnose,
 }
 
 
