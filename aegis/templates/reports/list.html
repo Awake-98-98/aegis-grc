@@ -1,0 +1,85 @@
+{% extends "base.html" %}
+{% block title %}客户报告 · {{ engagement.code }}{% endblock %}
+{% block eyebrow %}客户报告 · {{ engagement.code }}{% endblock %}
+{% block heading %}{{ engagement.name }} · 客户报告{% endblock %}
+{% block content %}
+<div class="toolbar">
+  <a class="button" href="/engagements/{{ engagement.id }}">返回项目</a>
+  <span class="muted small">仅基于已签发评估批次生成，正文不含生成时间</span>
+  <div class="spacer"></div>
+</div>
+
+<div class="split">
+  <section class="card">
+    <div class="card-head">
+      <h3>报告历史</h3>
+      <span class="muted small">共 {{ reports | length }} 份</span>
+    </div>
+    {% if reports %}
+    <table class="table">
+      <thead>
+        <tr><th>编号</th><th>标题</th><th>格式</th><th>章节</th><th>生成时间</th><th>摘要</th></tr>
+      </thead>
+      <tbody>
+      {% for item in reports %}
+        <tr>
+          <td class="mono"><a href="/reports/{{ item.id }}">{{ item.code }}</a></td>
+          <td><a href="/reports/{{ item.id }}">{{ item.title }}</a></td>
+          <td>{{ item.format }}</td>
+          <td>{{ item.sections.split(',') | length }}</td>
+          <td>{{ item.created_at | short_time }}</td>
+          <td class="mono small">{{ item.content_sha256[:12] }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p class="empty">尚未生成报告。</p>
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h3>生成报告</h3></div>
+    {% if can(current_user.role, 'report:write') %}
+      {% if assessments %}
+      <form method="post" action="/engagements/{{ engagement.id }}/reports" class="stack">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <label>评估批次
+          <select name="assessment_id">
+            {% for item in assessments %}
+            <option value="{{ item.id }}">{{ item.code }} · {{ item.title }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label>报告标题
+          <input type="text" name="title" maxlength="200" placeholder="留空则使用默认标题">
+        </label>
+        <label>输出格式
+          <select name="format">
+            {% for item in formats %}
+            <option value="{{ item }}">{{ item }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <div>
+          <span class="small muted">章节</span>
+          <div class="stack">
+            {% for item in sections %}
+            <label class="check">
+              <input type="checkbox" name="sections" value="{{ item }}" checked>
+              {{ section_labels.get(item, item) }}
+            </label>
+            {% endfor %}
+          </div>
+        </div>
+        <button class="button primary" type="submit">生成报告</button>
+      </form>
+      {% else %}
+      <p class="empty">暂无可用的已签发批次，请先签发风险评估。</p>
+      {% endif %}
+    {% else %}
+    <p class="muted small">当前角色只读，无法生成报告。</p>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

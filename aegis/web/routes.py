@@ -17,9 +17,18 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from aegis.api.responses import clear_session_cookie, set_session_cookie
+from aegis.api.routes_reports import EXTENSIONS as REPORT_EXTENSIONS
+from aegis.api.routes_reports import MEDIA_TYPES as REPORT_MEDIA_TYPES
 from aegis.config import Settings
 from aegis.errors import CsrfFailure, Unauthorized, ValidationFailure
-from aegis.models import AssetThreat, Engagement, RiskControlLink, RiskItem, User
+from aegis.models import (
+    AssetThreat,
+    Engagement,
+    RiskAssessment,
+    RiskControlLink,
+    RiskItem,
+    User,
+)
 from aegis.security.tokens import csrf_matches
 from aegis.security.validation import (
     ASSET_CATEGORIES,
@@ -40,6 +49,7 @@ from aegis.risk.matrix import (
     SEVERITY_LABELS,
     severity_for,
 )
+from aegis.reporting import REPORT_FORMATS, REPORT_SECTIONS, SECTION_LABELS
 from aegis.serializers import audit_public
 from aegis.services.asset_import import AssetImportService
 from aegis.services.assets import CRITICALITY_LABELS, AssetService
@@ -66,6 +76,7 @@ from aegis.services.remediation import (
     EvidenceService,
     RemediationService,
 )
+from aegis.services.reports import ReportService
 from aegis.services.risks import (
     ASSESSMENT_STATUS_LABELS,
     DEFAULT_APPETITE,
@@ -248,13 +259,15 @@ def dashboard(
     settings: Settings = Depends(get_web_settings),
 ):
     ctx = _require_ctx(request, db, settings)
-    summary = DashboardService(db).summary(ctx)
+    service = DashboardService(db)
+    summary = service.summary(ctx)
     return _render(
         request,
         "dashboard.html",
         ctx,
         nav="dashboard",
         summary=summary,
+        trends=service.trends(ctx),
         client_labels=summary["clients"]["by_status"],
         engagement_labels=summary["engagements"]["by_status"],
     )
@@ -1801,6 +1814,124 @@ def evidence_download(
         content=data,
         media_type=row.content_type or "application/octet-stream",
         headers=headers,
+    )
+
+
+# ------------------------------------------------------------------------ reports
+@router.get("/engagements/{engagement_id}/reports", response_class=HTMLResponse)
+def engagement_reports_page(
+    engagement_id: str,
+    request: Request,
+    db: Session = Depends(get_web_db),
+    settings: Settings = Depends(get_web_settings),
+):
+    ctx = _require_ctx(request, db, settings)
+    engagement = EngagementService(db).get_for(ctx, engagement_id)
+    rows, _ = ReportService(db).list(ctx, engagement.id)
+    assessments, _, _, _ = RiskAssessmentService(db).list(
+        ctx, engagement.id, page_size=200
+    )
+    return _render(
+        request,
+        "reports/list.html",
+        ctx,
+        nav="engagements",
+        engagement=engagement,
+        reports=rows,
+        assessments=[row for row in assessments if row.status == "issued"],
+        formats=REPORT_FORMATS,
+        sections=REPORT_SECTIONS,
+        section_labels=SECTION_LABELS,
+    )
+
+
+@router.post("/engagements/{engagement_id}/reports", response_class=HTMLResponse)
+async def report_generate_submit(
+    engagement_id: str,
+    request: Request,
+    db: Session = Depends(get_web_db),
+    settings: Settings = Depends(get_web_settings),
+):
+    ctx = _require_ctx(request, db, settings)
+    raw = await request.form()
+    form = {key: str(value) for key, value in raw.items()}
+    _check_csrf(ctx, form)
+    engagement = EngagementService(db).get_for(ctx, engagement_id)
+    ip, user_agent = _ip(request)
+    report = ReportService(db).generate(
+        ctx,
+        engagement.id,
+        assessment_id=form.get("assessment_id") or None,
+        title=form.get("title", ""),
+        format=form.get("format", "html"),
+        sections=[str(item) for item in raw.getlist("sections")],
+        ip=ip,
+        user_agent=user_agent,
+    )
+    return _redirect(f"/reports/{report.id}")
+
+
+@router.get("/reports/{report_id}", response_class=HTMLResponse)
+def report_detail_page(
+    report_id: str,
+    request: Request,
+    db: Session = Depends(get_web_db),
+    settings: Settings = Depends(get_web_settings),
+):
+    ctx = _require_ctx(request, db, settings)
+    report = ReportService(db).get(ctx, report_id)
+    engagement = EngagementService(db).get_for(ctx, report.engagement_id)
+    generator = db.get(User, report.generated_by) if report.generated_by else None
+    assessment = (
+        db.get(RiskAssessment, report.assessment_id) if report.assessment_id else None
+    )
+    return _render(
+        request,
+        "reports/detail.html",
+        ctx,
+        nav="engagements",
+        report=report,
+        engagement=engagement,
+        generator=generator,
+        assessment=assessment,
+        sections=[item for item in report.sections.split(",") if item],
+        section_labels=SECTION_LABELS,
+    )
+
+
+@router.get("/reports/{report_id}/raw")
+def report_raw(
+    report_id: str,
+    request: Request,
+    db: Session = Depends(get_web_db),
+    settings: Settings = Depends(get_web_settings),
+):
+    ctx = _require_ctx(request, db, settings)
+    report = ReportService(db).content(ctx, report_id)
+    extension = REPORT_EXTENSIONS.get(report.format, "txt")
+    filename = quote(f"{report.code}.{extension}")
+    return Response(
+        content=report.content,
+        media_type=REPORT_MEDIA_TYPES.get(report.format, "text/plain; charset=utf-8"),
+        headers={"Content-Disposition": f"inline; filename*=UTF-8''{filename}"},
+    )
+
+
+@router.get("/reports/{report_id}/download")
+def report_download(
+    report_id: str,
+    request: Request,
+    db: Session = Depends(get_web_db),
+    settings: Settings = Depends(get_web_settings),
+):
+    ctx = _require_ctx(request, db, settings)
+    report = ReportService(db).content(ctx, report_id)
+    extension = REPORT_EXTENSIONS.get(report.format, "txt")
+    filename = quote(f"{report.code}.{extension}")
+    return Response(
+        content=report.content,
+        media_type=REPORT_MEDIA_TYPES.get(report.format, "text/plain; charset=utf-8"),
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{filename}"},
     )
 
 

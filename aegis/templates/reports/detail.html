@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}{{ report.code }} · 客户报告{% endblock %}
+{% block eyebrow %}客户报告 · {{ engagement.code }}{% endblock %}
+{% block heading %}{{ report.title }}{% endblock %}
+{% block content %}
+<div class="toolbar">
+  <a class="button" href="/engagements/{{ engagement.id }}/reports">返回报告列表</a>
+  <a class="button" href="/engagements/{{ engagement.id }}">返回项目</a>
+  <span class="badge">{{ report.format }}</span>
+  <div class="spacer"></div>
+  <a class="button" href="/reports/{{ report.id }}/raw" target="_blank" rel="noopener">预览正文</a>
+  <a class="button primary" href="/reports/{{ report.id }}/download">下载报告</a>
+</div>
+
+<div class="split">
+  <section class="card">
+    <div class="card-head"><h3>报告信息</h3><span class="mono small">{{ report.code }}</span></div>
+    <dl class="facts">
+      <dt>所属项目</dt><dd><a href="/engagements/{{ engagement.id }}">{{ engagement.code }} · {{ engagement.name }}</a></dd>
+      <dt>评估批次</dt><dd>{{ assessment.code ~ ' · ' ~ assessment.title if assessment else '-' }}</dd>
+      <dt>输出格式</dt><dd>{{ report.format }}</dd>
+      <dt>生成人</dt><dd>{{ generator.display_name if generator else '-' }}</dd>
+      <dt>生成时间</dt><dd>{{ report.created_at | short_time }}</dd>
+      <dt>正文摘要</dt><dd class="mono small">{{ report.content_sha256 }}</dd>
+    </dl>
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h3>章节</h3><span class="muted small">{{ sections | length }} 个</span></div>
+    <ul class="timeline">
+      {% for item in sections %}
+      <li>
+        <span class="dot"></span>
+        <div>
+          <p>{{ section_labels.get(item, item) }}</p>
+          <small class="mono">{{ item }}</small>
+        </div>
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+</div>
+{% endblock %}

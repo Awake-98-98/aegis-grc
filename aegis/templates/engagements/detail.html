@@ -22,6 +22,9 @@
   {% if can(current_user.role, 'control:read') %}
   <a class="button" href="/engagements/{{ engagement.id }}/soa">适用性声明</a>
   {% endif %}
+  {% if can(current_user.role, 'report:read') %}
+  <a class="button" href="/engagements/{{ engagement.id }}/reports">客户报告</a>
+  {% endif %}
   <a class="button" href="/clients/{{ engagement.client_id }}">查看客户</a>
 </div>
 
