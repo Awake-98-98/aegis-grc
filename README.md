@@ -13,9 +13,9 @@ AegisGRC 面向独立安全顾问与小团队咨询方：不需要云服务、�
 | M3 | 风险评估：可能性与影响矩阵、固有/剩余风险、处置策略 | 已完成 |
 | M4 | 控制库与合规映射：控制项、适用性声明 SoA、框架映射 | 已完成 |
 | M5 | 整改与证据：整改任务、状态流转、内容寻址证据、逾期清单 | 已完成 |
-| M6 | 报告与运营：报告生成、备份恢复、指标看板、加固与发布 | 规划中 |
+| M6 | 报告与运营：报告生成、备份恢复、指标看板、加固与发布 | 已完成 |
 
-每个里程碑只做自己那一段，不提前实现后续能力。M2 交付资产台账与威胁面，M3 交付评估批次与风险登记册，M4 交付控制库、适用性声明与风险覆盖，M5 交付整改任务与证据文件。
+每个里程碑只做自己那一段，不提前实现后续能力。M2 交付资产台账与威胁面，M3 交付评估批次与风险登记册，M4 交付控制库、适用性声明与风险覆盖，M5 交付整改任务与证据文件，M6 交付客户报告、趋势看板与备份恢复。
 
 ## 快速开始
 
@@ -73,6 +73,13 @@ aegis remediation export --engagement ENG-2026-0001 --out remediation.csv
 aegis evidence list --engagement ENG-2026-0001 --task RT-0001
 aegis evidence add --engagement ENG-2026-0001 --task RT-0001 --file backup-plan.pdf
 aegis evidence export --engagement ENG-2026-0001 --task RT-0001 --out evidence/
+
+aegis report --engagement ENG-2026-0001 --format html --out report.html
+aegis report --engagement ENG-2026-0001 --assessment RA-0001 --format markdown --sections summary,risks
+aegis backup --out backup.db
+aegis restore --from backup.db --force
+aegis export --out export.json
+aegis diagnose
 ```
 
 ## 配置
@@ -94,8 +101,8 @@ aegis evidence export --engagement ENG-2026-0001 --task RT-0001 --out evidence/
 | 角色 | 权限 |
 |---|---|
 | `admin` | `*`，含用户管理与全部写操作 |
-| `consultant` | 客户/项目/干系人/资产/威胁/风险/控制/整改/证据读写，审计只读 |
-| `viewer` | 全部只读 |
+| `consultant` | 客户/项目/干系人/资产/威胁/风险/控制/整改/证据/报告读写，审计只读 |
+| `viewer` | 全部只读（含报告） |
 
 权限在服务层统一判定（`aegis/security/rbac.py`），Web 与 REST 共用同一套规则，避免两处实现漂移。
 
@@ -166,6 +173,10 @@ aegis evidence export --engagement ENG-2026-0001 --task RT-0001 --out evidence/
 | GET/POST | `/api/remediation-tasks/{id}/evidence` | 证据列表 / 上传（multipart，10 MiB 上限） |
 | GET | `/api/evidence/{id}/download` | 下载证据原文件 |
 | DELETE | `/api/evidence/{id}` | 删除证据记录与孤立文件 |
+| GET/POST | `/api/engagements/{id}/reports` | 客户报告列表 / 从已签发批次生成 |
+| GET | `/api/reports/{id}` | 报告详情（不含正文） |
+| GET | `/api/reports/{id}/download` | 下载报告正文，`inline=1` 时浏览器内预览 |
+| DELETE | `/api/reports/{id}` | 删除报告 |
 | GET | `/api/audit` | 审计事件查询（实体、动作、操作人、分页） |
 | GET | `/api/dashboard/summary` | 看板聚合数据 |
 
@@ -263,31 +274,50 @@ Web 控制台在"控制库"浏览目录，项目详情进入"适用性声明"，
 
 证据文件按 SHA-256 内容寻址存放在数据目录的 `evidence/` 下，数据库只保存摘要、文件名、类型与大小。同一任务重复上传同一文件会返回已有记录，不再落第二份；不同任务上传同一文件共用一份物理文件。删除记录时只有确认没有其他行引用同一摘要，才移除磁盘文件。单个文件上限 10 MiB。
 
+## 客户报告
+
+报告从已签发批次组装，默认取项目最近签发的一批；显式指定草稿批次会返回 422 `AEG-2003`，避免交付数字随草稿漂移。章节共八个，可开关：封面、执行摘要、资产分级、风险热力图、控制覆盖、整改跟踪、证据清单、批次趋势。
+
+输出支持 HTML、Markdown 与 JSON。正文不写生成时间，章节顺序固定，整改逾期以批次签发日为基准，因此同一批次连续生成两次逐字节一致，`content_sha256` 相同。证据章节只给文件名、大小、摘要与下载链接，不内嵌文件副本。
+
+Web 端在项目详情进入"客户报告"，可预览、下载与删除；`aegis report` 生成文件，适合批量交付。
+
+## 备份、导出与诊断
+
+传输与归档分成三条路径：
+
+- `aegis backup --out backup.db` 使用 SQLite 在线备份 API 生成数据库，并在同级 `backup.db.evidence/` 复制证据目录；`--out <目录>` 则生成 `<目录>/aegis.sqlite3` 与 `<目录>/evidence/`。
+- `aegis restore --from backup.db` 把数据库与证据恢复当前数据目录，目标已存在时需要 `--force`；恢复后自动执行迁移。
+- `aegis export --out export.json` 导出 18 张业务表与旁挂证据目录，不包含 `password_hash` 与会话表，供评审和迁移使用。
+
+`aegis diagnose` 检查数据库文件、schema 版本、完整性、外键、证据摘要、报告摘要与生产加固项；任一 `fail` 返回非零退出码。生产模式下会提示登录限流仍为进程内存计数。
+
 ## 项目结构
 
 ```
 aegis/
   api/            REST 路由、依赖注入、统一响应
-  db/             引擎、自研迁移器、m0001 至 m0005
+  db/             引擎、自研迁移器、m0001 至 m0006
   models/         SQLAlchemy 模型
+  reporting/      报告模型组装与三种格式渲染
   risk/           5×5 矩阵常量与分档函数
   services/       业务规则与权限校验的唯一入口
   storage/        证据文件的内容寻址存储
   security/       口令哈希、令牌、RBAC、输入校验
   web/            Jinja2 服务端渲染路由
-  templates/      26 个页面模板
+  templates/      28 个页面模板
   static/         原生 CSS/JS，无构建链
   config.py       环境配置与启动校验
   errors.py       统一错误码
   cli.py          运维命令
-tests/            164 个用例，覆盖配置、迁移、安全、API、Web、CLI
+tests/            178 个用例，覆盖配置、迁移、安全、API、Web、CLI 与运维
 docs/design/      设计取舍记录
 ```
 
 ## 测试
 
 ```bash
-pytest            # 164 passed
+pytest            # 178 passed
 ```
 
 测试使用内存 SQLite 与 `TestClient`，不依赖网络与外部服务，可在 CI 中直接运行。
@@ -301,6 +331,7 @@ pytest            # 164 passed
 - [m3-risks.md](docs/design/m3-risks.md)：批次冻结、快照匹配、单一偏好阈值
 - [m4-controls.md](docs/design/m4-controls.md)：全局目录、惰性 SoA、排除理由、映射随批次、两个覆盖率口径
 - [m5-remediation.md](docs/design/m5-remediation.md)：任务为操作单元、状态机、风险快照、内容寻址、证据幂等、逾期口径
+- [m6-reports-and-ops.md](docs/design/m6-reports-and-ops.md)：只引用已签发批次、正文可复现、证据只给引用、备份成对、导出剔除凭据、诊断只读
 
 ## 许可
 
