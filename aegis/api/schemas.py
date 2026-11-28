@@ -260,3 +260,10 @@ class RemediationUpdateRequest(BaseModel):
 class RemediationTransitionRequest(BaseModel):
     status: str
     note: str = Field(default="", max_length=500)
+
+
+class ReportGenerateRequest(BaseModel):
+    assessment_id: str | None = Field(default=None, max_length=32)
+    title: str | None = Field(default=None, max_length=200)
+    format: str = "html"
+    sections: list[str] | None = None

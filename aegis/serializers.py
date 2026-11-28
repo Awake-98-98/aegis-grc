@@ -20,6 +20,7 @@ from aegis.models import (
     Engagement,
     EvidenceFile,
     RemediationTask,
+    Report,
     RiskAppetite,
     RiskAssessment,
     RiskControlLink,
@@ -390,4 +391,20 @@ def audit_public(event: AuditEvent) -> dict:
         "ip": event.ip,
         "user_agent": event.user_agent,
         "created_at": as_iso(event.created_at),
+    }
+
+
+def report_public(row: Report) -> dict:
+    return {
+        "id": row.id,
+        "engagement_id": row.engagement_id,
+        "assessment_id": row.assessment_id,
+        "code": row.code,
+        "title": row.title,
+        "format": row.format,
+        "sections": [item for item in row.sections.split(",") if item],
+        "content_sha256": row.content_sha256,
+        "generated_by": row.generated_by,
+        "created_at": as_iso(row.created_at),
+        "updated_at": as_iso(row.updated_at),
     }
