@@ -21,6 +21,11 @@ DEFAULT_PORT = 8080
 class ConfigError(ValueError):
     """Raised when the environment cannot produce a usable configuration."""
 
+    code = "AEG-1001"
+
+    def __str__(self) -> str:
+        return f"[{self.code}] {super().__str__()}"
+
 
 def _as_bool(value: str | None, default: bool = False) -> bool:
     if value is None:
