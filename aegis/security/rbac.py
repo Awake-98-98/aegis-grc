@@ -34,6 +34,8 @@ PERMISSIONS: dict[str, frozenset[str]] = {
             "evidence:write",
             "stakeholder:write",
             "audit:read",
+            "report:read",
+            "report:write",
         }
     ),
     "viewer": frozenset(
@@ -48,6 +50,7 @@ PERMISSIONS: dict[str, frozenset[str]] = {
             "remediation:read",
             "evidence:read",
             "audit:read",
+            "report:read",
         }
     ),
 }

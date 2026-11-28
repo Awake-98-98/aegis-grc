@@ -8,6 +8,7 @@ from .control import Control, ControlFramework
 from .engagement import Engagement
 from .evidence_file import EvidenceFile
 from .remediation_task import RemediationTask
+from .report import Report
 from .risk_appetite import RiskAppetite
 from .risk_assessment import RiskAssessment
 from .risk_control import RiskControlLink
@@ -28,6 +29,7 @@ __all__ = [
     "Engagement",
     "EvidenceFile",
     "RemediationTask",
+    "Report",
     "RiskAppetite",
     "RiskAssessment",
     "RiskControlLink",

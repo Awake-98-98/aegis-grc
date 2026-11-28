@@ -11,4 +11,5 @@ MIGRATION_MODULES = (
     "m0003_risks",
     "m0004_controls",
     "m0005_remediation",
+    "m0006_reports",
 )
